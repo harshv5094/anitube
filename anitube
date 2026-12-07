@@ -724,9 +724,6 @@ play_current_episode() {
   src=$chosen_src
   subs=$chosen_subs
 
-  local lavf_format
-  lavf_format=$(detect_lavf_format "$src")
-
   CURRENT_MASTER_URL=$src
   CURRENT_SUB_URL=$subs
   QUALITY_LABELS=()
@@ -753,6 +750,9 @@ play_current_episode() {
 
   CURRENT_SOURCE_URL=$LOCAL_PLAY_URL
 
+  local lavf_format
+  lavf_format=$(detect_lavf_format "$CURRENT_SOURCE_URL")
+
   if [[ $chosen_kind == stream && -z $subs ]]; then
     info "No softsub track available; using the hardsubbed stream."
   fi
@@ -762,7 +762,7 @@ play_current_episode() {
 
   local title="$CURRENT_ANIME_TITLE - Episode $CURRENT_EP_NUM"
   info "Playing: $title"
-  play_video "$CURRENT_SOURCE_URL" "$title" "$CURRENT_SUB_URL" || info "Player exited with an error."
+  play_video "$CURRENT_SOURCE_URL" "$title" "$CURRENT_SUB_URL" "$lavf_format" || info "Player exited with an error."
   return 0
 }
 
