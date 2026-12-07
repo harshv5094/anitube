@@ -4,10 +4,6 @@
 It searches for anime, lists episodes in `fzf`, resolves a stream and plays it
 with `mpv`, with a menu for moving between episodes.
 
-```
-anitube naruto
-```
-
 ## Features
 
 - Fuzzy search for anime and episodes with `fzf`.
@@ -76,13 +72,13 @@ anitube --help            # usage
 
 Select an anime, then an episode. After playback ends, the action menu appears:
 
-| Action           | Meaning                                             |
-| ---------------- | --------------------------------------------------- |
-| `next`           | Play the next episode                               |
-| `prev`           | Play the previous episode                           |
-| `select`         | Choose any episode from the list                    |
-| `change_quality` | Pick a quality and the server that provides it      |
-| `quit`           | Leave the playback menu                             |
+| Action           | Meaning                                        |
+| ---------------- | ---------------------------------------------- |
+| `next`           | Play the next episode                          |
+| `prev`           | Play the previous episode                      |
+| `select`         | Choose any episode from the list               |
+| `change_quality` | Pick a quality and the server that provides it |
+| `quit`           | Leave the playback menu                        |
 
 ## History
 
