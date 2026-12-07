@@ -1,0 +1,1013 @@
+#!/usr/bin/env bash
+#
+# anitube - an Aniwaves.tv wrapper to watch anime from the terminal.
+#
+# Dependencies: fzf, curl, jq, python3, mpv (mpv.exe is used automatically on WSL).
+#
+set -o pipefail
+
+BASE_URL="https://aniwaves.tv"
+AJAX_URL="$BASE_URL/ajax"
+UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/anitube"
+HISTORY_FILE="$STATE_DIR/history.tsv"
+CONTINUE_FILE="$STATE_DIR/continue.tsv"
+
+MODE="sub"          # sub | dub
+SERVER_FORCED=false # true when the user picked a server in the menu
+QUALITY="auto"      # auto | 1080 | 720 | ...
+PLAYER=(mpv)
+PLAYER_IS_EXE=false
+
+CURRENT_ANIME_ID=""
+CURRENT_ANIME_TITLE=""
+CURRENT_ANIME_URL=""
+CURRENT_EP_NUM=""
+CURRENT_EP_IDS=""
+CURRENT_EP_SLUG=""
+CURRENT_SERVER_ID=""
+CURRENT_SERVER_NAME=""
+CURRENT_SERVER_LINK=""
+CURRENT_SOURCE_URL=""
+CURRENT_SUB_URL=""
+CURRENT_MASTER_URL=""
+
+QUALITY_LABELS=()
+QUALITY_URLS=()
+QUALITIES_LOADED=false
+
+# Session cache: if the first episode proved that no server offers softsubs,
+# later episodes skip probing every server again.
+SOFTSUB_PROBED=false
+SOFTSUB_SERVERS=""
+
+# ---------------------------------------------------------------------------
+# helpers
+
+usage() {
+  cat <<EOF
+Usage:
+  anitube [options] [anime-name]
+  anitube -c
+  anitube -h
+
+Options:
+  -c, --continue   Show every watched episode and resume from the episode menu
+  -h, --history    Show the anime you have watched and resume from the episode menu
+  --dub            Use dubbed audio when available (default: sub)
+  --sub            Force subbed audio (default)
+  --help           Show this help
+
+Examples:
+  anitube naruto
+  anitube "one piece"
+  anitube                    # prompt for a search term
+  anitube --dub naruto
+  anitube -c
+  anitube -h
+
+Menus:
+  Anime search        Pick a title with fzf
+  Episode list        Shows the total number of episodes in the header
+  Playback menu       next | prev | select | change_quality | change_server | quit
+
+Notes:
+  - Episodes are subbed by default. --dub selects dub when the site has it.
+  - Subtitles prefer a softsub track when the source provides one and fall
+    back to the hardsubbed stream otherwise.
+  - Every play event is appended to:
+      ${HISTORY_FILE}
+  - On WSL, mpv.exe is used automatically when installed.
+EOF
+}
+
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+info() { printf '%s\n' "$*" >&2; }
+
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+detect_player() {
+  if [[ -n ${ANITUBE_PLAYER:-} ]]; then
+    read -r -a PLAYER <<<"$ANITUBE_PLAYER"
+    [[ ${PLAYER[0]} == *.exe ]] && PLAYER_IS_EXE=true
+    return
+  fi
+  PLAYER=(mpv)
+  PLAYER_IS_EXE=false
+  if [[ -n ${WSL_DISTRO_NAME:-} ]] || grep -qi microsoft /proc/version 2>/dev/null; then
+    if have_cmd mpv.exe; then
+      PLAYER=(mpv.exe)
+      PLAYER_IS_EXE=true
+    fi
+  fi
+}
+
+require_deps() {
+  local missing=0 cmd
+  local deps=(fzf curl jq python3 "${PLAYER[0]}")
+  for cmd in "${deps[@]}"; do
+    if ! have_cmd "$cmd"; then
+      printf 'Error: %s not found. Install it first.\n' "$cmd" >&2
+      missing=1
+    fi
+  done
+  [[ $missing -eq 0 ]] || exit 1
+}
+
+init_state() {
+  mkdir -p "$STATE_DIR"
+  touch "$HISTORY_FILE"
+}
+
+urlencode() {
+  jq -rn --arg q "$1" '$q|@uri'
+}
+
+tsv_escape() {
+  local s=${1//$'\t'/ }
+  s=${s//$'\n'/ }
+  s=${s//$'\r'/ }
+  printf '%s' "$s"
+}
+
+api_get() {
+  local url=$1
+  shift || true
+  curl -fsSL --compressed --max-time 25 -A "$UA" \
+    -H 'Accept: application/json, text/javascript, */*; q=0.01' \
+    -H 'X-Requested-With: XMLHttpRequest' \
+    -H "Referer: $BASE_URL/" \
+    "$@" \
+    "$url"
+}
+
+# Resolve a possibly-relative playlist URI against its base URL.
+url_resolve() {
+  local base=$1 rel=$2
+  case "$rel" in
+    http://* | https://*)
+      printf '%s' "$rel"
+      return 0
+      ;;
+    //*)
+      printf '%s:%s' "${base%%:*}" "$rel"
+      return 0
+      ;;
+    /*)
+      local scheme host
+      scheme=$(printf '%s' "$base" | sed -E 's#^(https?)://.*#\1#')
+      host=$(printf '%s' "$base" | sed -E 's#^https?://([^/]+).*#\1#')
+      printf '%s://%s%s' "$scheme" "$host" "$rel"
+      return 0
+      ;;
+  esac
+  local dir=${base%%\?*}
+  dir=${dir%/*}
+  printf '%s/%s' "$dir" "$rel"
+}
+
+# ---------------------------------------------------------------------------
+# search
+
+parse_search_html() {
+  python3 -c '
+import sys, re, html
+
+h = sys.stdin.read()
+
+def clean(value):
+    value = re.sub(r"<[^>]+>", "", value)
+    return " ".join(html.unescape(value).split())
+
+for m in re.finditer(r"<a class=\"item\"([^>]*)>(.*?)</a>", h, re.S):
+    hm = re.search(r"href=\"([^\"]+)\"", m.group(1))
+    if not hm:
+        continue
+    href = html.unescape(hm.group(1))
+    mid = re.search(r"-(\d+)$", href)
+    if not mid:
+        continue
+    aid = mid.group(1)
+
+    title = ""
+    nm = re.search(r"<div class=\"name d-title\"([^>]*)>(.*?)</div>", m.group(2), re.S)
+    if nm:
+        title = clean(nm.group(2))
+        if not title:
+            jp = re.search(r"data-jp=\"([^\"]*)\"", nm.group(1))
+            if jp:
+                title = clean(jp.group(1))
+    if not title:
+        continue
+
+    metas = []
+    for sm in re.finditer(r"<span class=\"dot[^\"]*\"[^>]*>(.*?)</span>", m.group(2), re.S):
+        value = clean(sm.group(1))
+        if value:
+            metas.append(value)
+
+    display = title
+    if metas:
+        display = title + "  (" + " ".join(metas) + ")"
+
+    print("\t".join([aid, href, display, title]))
+'
+}
+
+search_anime() {
+  local query=$1 enc html
+  enc=$(urlencode "$query")
+  html=$(api_get "$AJAX_URL/anime/search?keyword=$enc" | jq -r '.result.html // empty' 2>/dev/null) || return 1
+  [[ -n $html ]] || return 1
+  printf '%s' "$html" | parse_search_html
+}
+
+select_anime_menu() {
+  local results=$1
+  printf '%s\n' "$results" |
+    fzf --delimiter=$'\t' --with-nth=3 \
+      --prompt='Anime> ' --height=100% --reverse \
+      --header='Select an anime (Enter to open the episode list)'
+}
+
+# ---------------------------------------------------------------------------
+# episodes
+
+fetch_episodes() {
+  local anime_id=$1 html
+  html=$(api_get "$AJAX_URL/episode/list/$anime_id" | jq -r '.result // empty' 2>/dev/null) || return 1
+  [[ -n $html ]] || return 1
+
+  printf '%s' "$html" | python3 -c '
+import sys, re, html
+
+h = sys.stdin.read()
+
+for m in re.finditer(r"<li\b([^>]*)>(.*?)</li>", h, re.S):
+    attrs = m.group(1) + " " + m.group(2)
+
+    def attr(name):
+        found = re.search(name + r"=\"([^\"]*)\"", attrs)
+        return html.unescape(found.group(1)) if found else ""
+
+    ids = attr("data-ids")
+    num = attr("data-num")
+    if not ids or not num:
+        continue
+
+    slug = attr("data-slug")
+    subv = attr("data-sub")
+    dubv = attr("data-dub")
+    title = attr("title")
+    title = re.sub(r"^Release: [0-9/]+ [0-9:]+ GMT - ", "", title)
+    if not title:
+        title = "Episode " + num
+
+    hm = re.search(r"<a\b[^>]*href=\"([^\"]*)\"", m.group(2))
+    href = html.unescape(hm.group(1)) if hm else ""
+
+    title = " ".join(title.split())
+    print("\t".join([num, ids, slug, subv, dubv, title, href]))
+'
+}
+
+select_episode_menu() {
+  local episodes=$1 preselect=${2:-}
+  local -a args=(
+    --delimiter=$'\t'
+    --with-nth=1
+    --prompt='Episode> '
+    --height=100%
+    --reverse
+    --header="Select an episode (total: $(printf '%s\n' "$episodes" | wc -l | tr -d ' '))"
+  )
+  if [[ -n $preselect ]]; then
+    # --exact keeps "Episode 1 —" from also matching episode 10, 11, ...
+    args+=(--exact --query="Episode $preselect —")
+  fi
+
+  printf '%s\n' "$episodes" |
+    awk -F'\t' '{ printf "Episode %s — %s\t%s\n", $1, $6, $0 }' |
+    fzf "${args[@]}" |
+    cut -f2-
+}
+
+# ---------------------------------------------------------------------------
+# servers
+
+fetch_servers() {
+  local ids=$1 html
+  html=$(api_get "$AJAX_URL/server/list?servers=$ids" | jq -r '.result // empty' 2>/dev/null) || return 1
+  [[ -n $html ]] || return 1
+
+  printf '%s' "$html" | python3 -c '
+import sys, re, html
+
+h = sys.stdin.read()
+
+for block in re.finditer(r"<div class=\"type\"([^>]*)>(.*?)</ul>", h, re.S):
+    tm = re.search(r"data-type=\"([^\"]+)\"", block.group(1))
+    if not tm:
+        continue
+    typ = tm.group(1)
+    for li in re.finditer(r"<li\b([^>]*)>(.*?)</li>", block.group(2), re.S):
+        attrs = li.group(1)
+        sv = re.search(r"data-sv-id=\"([^\"]*)\"", attrs)
+        link = re.search(r"data-link-id=\"([^\"]*)\"", attrs)
+        if not sv or not link:
+            continue
+        name = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", li.group(2))).split())
+        if not name:
+            name = "Server " + sv.group(1)
+        print("\t".join([typ, sv.group(1), name, link.group(1)]))
+'
+}
+
+select_server_menu() {
+  local servers=$1
+  printf '%s\n' "$servers" |
+    awk -F'\t' '{ printf "%s [%s]\t%s\n", $3, $1, $0 }' |
+    fzf --delimiter=$'\t' --with-nth=1 \
+      --prompt='Server> ' --height=100% --reverse \
+      --header='Select a streaming server' |
+    cut -f2-
+}
+
+# Servers matching a mode, with the preferred server id moved to the front.
+order_servers() {
+  local servers=$1 mode=$2 pref=${3:-}
+  printf '%s\n' "$servers" | awk -F'\t' -v m="$mode" -v p="$pref" '
+    $1 == m {
+      if (p != "" && $2 == p) pref_line = $0
+      else rest[++n] = $0
+    }
+    END {
+      if (pref_line != "") print pref_line
+      for (i = 1; i <= n; i++) print rest[i]
+    }'
+}
+
+# ---------------------------------------------------------------------------
+# stream resolution
+
+# Optional helper: ask yt-dlp for a direct media URL when an embed host is
+# not one we can parse ourselves. yt-dlp is not a hard dependency.
+extract_with_ytdlp() {
+  local url=$1 ytdlp="" out
+  if have_cmd yt-dlp; then
+    ytdlp=yt-dlp
+  elif [[ $PLAYER_IS_EXE == true ]] && have_cmd yt-dlp.exe; then
+    ytdlp=yt-dlp.exe
+  fi
+  [[ -n $ytdlp ]] || return 1
+
+  if have_cmd timeout; then
+    out=$(timeout 45 "$ytdlp" --no-warnings --referer "$BASE_URL/" -g "$url" 2>/dev/null | head -n 1)
+  else
+    out=$("$ytdlp" --no-warnings --referer "$BASE_URL/" -g "$url" 2>/dev/null | head -n 1)
+  fi
+  [[ -n $out ]] || return 1
+  printf '%s' "$out"
+}
+
+# Print "<source-url>\t<subtitle-url>\t<kind>".
+# kind is "stream" for a playable media URL, "embed" for a page mpv can only
+# try as a last resort.
+resolve_embed() {
+  local embed=$1 extra=${2:-}
+  local -a hdrs=()
+  [[ -n $extra ]] && hdrs+=(-H "$extra")
+
+  local page screen dataid origin gs src subs
+  page=$(curl -fsSL --compressed --max-time 25 --connect-timeout 8 -A "$UA" -H "Referer: $BASE_URL/" "${hdrs[@]}" "$embed" 2>/dev/null || true)
+
+  if [[ -n $page ]]; then
+    screen=$(printf '%s' "$page" | grep -oE '<[^>]*id="screen"[^>]*>' | head -1)
+    dataid=$(printf '%s' "$screen" | sed -nE 's/.*data-id="([^"]+)".*/\1/p')
+    if [[ -n $dataid ]]; then
+      origin=$(printf '%s' "$embed" | sed -E 's#^(https?://[^/]+).*#\1#')
+      gs=$(curl -fsSL --compressed --max-time 25 --connect-timeout 8 -A "$UA" -H 'Accept: application/json' "${hdrs[@]}" \
+        -H "Referer: $embed" "$origin/embed-1/getSources?id=$dataid" 2>/dev/null || true)
+      if [[ -n $gs ]]; then
+        src=$(printf '%s' "$gs" | jq -r '
+          if ((.sources|type)=="string") then .sources
+          elif ((.sources|type)=="array") then ((.sources[0].file // .sources[0].url) // empty)
+          else empty end' 2>/dev/null)
+        if [[ -n $src ]]; then
+          # Prefer an English subtitle track, then any subtitle/caption track.
+          subs=$(printf '%s' "$gs" | jq -r '
+            [ (.tracks // [])[]
+              | select(((.kind // "")|test("sub|caption";"i"))
+                       or ((.label // "")|test("subtitle|caption";"i")))
+            ]
+            | (map(select((.label // "")|test("english|eng";"i"))) + .)
+            | (.[0].file // empty)' 2>/dev/null)
+          printf '%s\t%s\tstream\n' "$src" "$subs"
+          return 0
+        fi
+      fi
+    fi
+  fi
+
+  # Unknown embed host: report it as an embed page. The caller may try
+  # yt-dlp on it before falling back to handing the page URL to mpv.
+  printf '%s\t\tembed\n' "$embed"
+}
+
+# Print "<source-url>\t<subtitle-url>\t<kind>".
+resolve_link() {
+  local link=$1 extra=${2:-}
+  local json embed
+  json=$(api_get "$AJAX_URL/sources?id=$link&asi=0" 2>/dev/null || true)
+  embed=$(printf '%s' "$json" | jq -r '.result.url // empty' 2>/dev/null)
+  if [[ -z $embed ]]; then
+    embed=$(printf '%s' "$json" | jq -r '((.result.sources // [])[0].file // (.result.sources // [])[0].url) // empty' 2>/dev/null)
+  fi
+  [[ -n $embed ]] || return 1
+  resolve_embed "$embed" "$extra"
+}
+
+# Populate QUALITY_LABELS / QUALITY_URLS from a fetched master playlist.
+# The second argument is the playlist URL used to resolve relative variants.
+load_qualities() {
+  local master=$1 base=${2:-$1}
+  QUALITY_LABELS=()
+  QUALITY_URLS=()
+  local res="" line
+  while IFS= read -r line; do
+    case "$line" in
+      '#EXT-X-STREAM-INF'*)
+        res=$(printf '%s' "$line" | sed -nE 's/.*RESOLUTION=[0-9]+x([0-9]+).*/\1/p')
+        ;;
+      '#'* | '')
+        ;;
+      *)
+        if [[ -n $res ]]; then
+          QUALITY_LABELS+=("${res}p")
+          QUALITY_URLS+=("$(url_resolve "$base" "$line")")
+          res=""
+        fi
+        ;;
+    esac
+  done <"$master"
+}
+
+# ---------------------------------------------------------------------------
+# state
+
+append_history() {
+  local ts
+  ts=$(date '+%Y-%m-%d %H:%M:%S')
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$ts" \
+    "$(tsv_escape "$CURRENT_ANIME_ID")" \
+    "$(tsv_escape "$CURRENT_ANIME_TITLE")" \
+    "$(tsv_escape "$CURRENT_ANIME_URL")" \
+    "$(tsv_escape "$CURRENT_EP_NUM")" \
+    "$(tsv_escape "$CURRENT_EP_IDS")" \
+    "$(tsv_escape "$CURRENT_EP_SLUG")" \
+    "$(tsv_escape "$CURRENT_SERVER_ID")" \
+    "$(tsv_escape "$CURRENT_SERVER_NAME")" \
+    "$(tsv_escape "$MODE")" \
+    "$(tsv_escape "$QUALITY")" >>"$HISTORY_FILE"
+}
+
+write_continue() {
+  local ts tmp
+  ts=$(date '+%Y-%m-%d %H:%M:%S')
+  tmp=$(mktemp "$STATE_DIR/continue.XXXXXX")
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$ts" "$CURRENT_ANIME_ID" "$CURRENT_ANIME_TITLE" "$CURRENT_ANIME_URL" \
+    "$CURRENT_EP_NUM" "$CURRENT_EP_IDS" "$CURRENT_EP_SLUG" \
+    "$CURRENT_SERVER_ID" "$CURRENT_SERVER_NAME" "$MODE" "$QUALITY" >"$tmp"
+  mv -f "$tmp" "$CONTINUE_FILE"
+}
+
+load_history_record() {
+  local rec=$1
+  CURRENT_ANIME_ID=$(printf '%s' "$rec" | cut -f2)
+  CURRENT_ANIME_TITLE=$(printf '%s' "$rec" | cut -f3)
+  CURRENT_ANIME_URL=$(printf '%s' "$rec" | cut -f4)
+  CURRENT_EP_NUM=$(printf '%s' "$rec" | cut -f5)
+  CURRENT_EP_IDS=$(printf '%s' "$rec" | cut -f6)
+  CURRENT_EP_SLUG=$(printf '%s' "$rec" | cut -f7)
+  CURRENT_SERVER_ID=$(printf '%s' "$rec" | cut -f8)
+  CURRENT_SERVER_NAME=$(printf '%s' "$rec" | cut -f9)
+  # Audio mode is intentionally not restored from history: dub playback only
+  # happens when the user passes --dub for this run.
+}
+
+pick_history_continue() {
+  [[ -s $HISTORY_FILE ]] || return 1
+  local selected
+  selected=$(tac "$HISTORY_FILE" |
+    awk -F'\t' '{ printf "%s - episode %s\t%s\n", $3, $5, $0 }' |
+    fzf --delimiter=$'\t' --with-nth=1 \
+      --prompt='History> ' --height=100% --reverse \
+      --header='Select a watched episode') || return 1
+  printf '%s' "$selected" | cut -f2-
+}
+
+pick_history_shows() {
+  [[ -s $HISTORY_FILE ]] || return 1
+  local selected
+  selected=$(tac "$HISTORY_FILE" |
+    awk -F'\t' '!seen[$2]++ { printf "%s (last watched: episode %s)\t%s\n", $3, $5, $0 }' |
+    fzf --delimiter=$'\t' --with-nth=1 \
+      --prompt='Shows> ' --height=100% --reverse \
+      --header='Select an anime you have watched') || return 1
+  printf '%s' "$selected" | cut -f2-
+}
+
+# ---------------------------------------------------------------------------
+# playback
+
+play_video() {
+  local src=$1 title=$2 sub=${3:-} lavf=${4:-}
+  local -a cmd=("${PLAYER[@]}" --force-window=yes --no-terminal "--title=$title")
+  # AniWaves serves HLS behind URLs like ".../token?t.m3u8&v.m3u8". ffmpeg
+  # does not detect HLS from the query string, so tell it explicitly.
+  [[ -n $lavf ]] && cmd+=("--demuxer-lavf-format=$lavf")
+  if [[ -n $sub ]]; then
+    # A native Windows player needs a Windows path for a local subtitle file.
+    if [[ $PLAYER_IS_EXE == true && $sub != http://* && $sub != https://* ]] && have_cmd wslpath; then
+      sub=$(wslpath -w "$sub")
+    fi
+    cmd+=("--sub-file=$sub")
+  fi
+  cmd+=("$src")
+  "${cmd[@]}"
+}
+
+# Return the libavformat demuxer name needed for a stream URL, if any.
+detect_lavf_format() {
+  local url=$1
+  case "$url" in
+    *m3u8* | *m3u*) printf 'hls' ;;
+    *.mpd*) printf 'dash' ;;
+  esac
+}
+
+# Fetch the master playlist lazily, only when a quality is needed. This keeps
+# playback from waiting on the CDN when the default quality is auto.
+ensure_qualities() {
+  [[ $QUALITIES_LOADED == true ]] && return 0
+  [[ -n $CURRENT_MASTER_URL ]] || return 1
+
+  local master_file alt asrc asubs akind
+  master_file=$(mktemp "$STATE_DIR/master.XXXXXX")
+
+  if curl -fsSL --compressed --max-time 20 --connect-timeout 5 -A "$UA" -o "$master_file" "$CURRENT_MASTER_URL" 2>/dev/null &&
+    grep -q '^#EXTM3U' "$master_file"; then
+    load_qualities "$master_file" "$CURRENT_MASTER_URL"
+    rm -f "$master_file"
+    QUALITIES_LOADED=true
+    return 0
+  fi
+
+  # Some CDNs are regional. Ask again with a common region hint and retry.
+  if [[ -n $CURRENT_SERVER_LINK ]]; then
+    alt=$(resolve_link "$CURRENT_SERVER_LINK" "CF-IPCountry: US" 2>/dev/null || true)
+    asrc=$(printf '%s' "$alt" | cut -f1)
+    asubs=$(printf '%s' "$alt" | cut -f2)
+    akind=$(printf '%s' "$alt" | cut -f3)
+    if [[ $akind == stream && -n $asrc ]] &&
+      curl -fsSL --compressed --max-time 20 --connect-timeout 5 -A "$UA" -o "$master_file" "$asrc" 2>/dev/null &&
+      grep -q '^#EXTM3U' "$master_file"; then
+      CURRENT_MASTER_URL=$asrc
+      [[ -n $asubs ]] && CURRENT_SUB_URL=$asubs
+      load_qualities "$master_file" "$asrc"
+      rm -f "$master_file"
+      QUALITIES_LOADED=true
+      return 0
+    fi
+  fi
+
+  rm -f "$master_file"
+  return 1
+}
+
+play_current_episode() {
+  [[ -n $CURRENT_EP_IDS ]] || { info "No episode selected."; return 1; }
+
+  local servers candidates
+  servers=$(fetch_servers "$CURRENT_EP_IDS" 2>/dev/null || true)
+  if [[ -z $servers ]]; then
+    info "Could not fetch servers for this episode."
+    return 1
+  fi
+
+  candidates=$(order_servers "$servers" "$MODE" "$CURRENT_SERVER_ID")
+  if [[ -z $candidates ]]; then
+    if [[ $MODE == dub ]]; then
+      info "No dub servers available; falling back to sub."
+      MODE="sub"
+    else
+      info "No sub servers available; using whatever is available."
+      MODE=$(printf '%s\n' "$servers" | head -1 | cut -f1)
+    fi
+    candidates=$(order_servers "$servers" "$MODE")
+  fi
+  [[ -n $candidates ]] || { info "No usable server found."; return 1; }
+
+  if [[ $SERVER_FORCED == true && -n $CURRENT_SERVER_ID ]]; then
+    local forced
+    forced=$(printf '%s\n' "$candidates" | awk -F'\t' -v sid="$CURRENT_SERVER_ID" '$2 == sid')
+    if [[ -n $forced ]]; then
+      candidates=$forced
+    else
+      info "The selected server is not available for this episode; picking another."
+      SERVER_FORCED=false
+    fi
+  fi
+
+  local want_softsub=true
+  if [[ $SOFTSUB_PROBED == true && -z $SOFTSUB_SERVERS ]]; then
+    # No server offered softsubs earlier this session, so there is no point
+    # probing every server again for every episode.
+    want_softsub=false
+  elif [[ -n $SOFTSUB_SERVERS ]]; then
+    # Move servers that produced softsubs earlier to the front.
+    candidates=$(printf '%s\n' "$candidates" | awk -F'\t' -v list="$SOFTSUB_SERVERS" '
+      BEGIN {
+        n = split(list, a, "\n")
+        for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1
+      }
+      {
+        if ($2 in want) pref[++p] = $0
+        else rest[++r] = $0
+      }
+      END {
+        for (i = 1; i <= p; i++) print pref[i]
+        for (i = 1; i <= r; i++) print rest[i]
+      }')
+  fi
+
+  # Probe a few servers so that a softsub stream beats a hardsubbed one.
+  local chosen_line="" chosen_src="" chosen_subs="" chosen_kind=""
+  local fallback_line="" fallback_src="" fallback_subs=""
+  local embed_line="" embed_src=""
+  local line s_mode s_id s_name s_link resolved src subs kind tries=0
+  while IFS= read -r line; do
+    [[ -n $line ]] || continue
+    tries=$((tries + 1))
+    [[ $tries -le 4 ]] || break
+
+    IFS=$'\t' read -r s_mode s_id s_name s_link <<<"$line"
+    info "Resolving $s_name (${s_mode}) for episode $CURRENT_EP_NUM..."
+    resolved=$(resolve_link "$s_link" 2>/dev/null || true)
+    if [[ -z $resolved ]]; then
+      info "$s_name did not return a source."
+      continue
+    fi
+    # cut (not read) keeps the empty subtitle field intact.
+    src=$(printf '%s' "$resolved" | cut -f1)
+    subs=$(printf '%s' "$resolved" | cut -f2)
+    kind=$(printf '%s' "$resolved" | cut -f3)
+
+    if [[ $kind == stream && -n $src ]]; then
+      if [[ -z $fallback_line ]]; then
+        fallback_line=$line
+        fallback_src=$src
+        fallback_subs=$subs
+      fi
+      if [[ -n $subs ]]; then
+        SOFTSUB_SERVERS+="$s_id"$'\n'
+        chosen_line=$line
+        chosen_src=$src
+        chosen_subs=$subs
+        chosen_kind=$kind
+        info "Using the softsub stream from $s_name."
+        break
+      fi
+      if [[ $want_softsub != true ]]; then
+        chosen_line=$line
+        chosen_src=$src
+        chosen_subs=$subs
+        chosen_kind=$kind
+        break
+      fi
+    elif [[ -z $embed_line ]]; then
+      embed_line=$line
+      embed_src=$src
+    fi
+  done <<<"$candidates"
+  SOFTSUB_PROBED=true
+
+  if [[ -z $chosen_line && -n $fallback_line ]]; then
+    chosen_line=$fallback_line
+    chosen_src=$fallback_src
+    chosen_subs=$fallback_subs
+    chosen_kind=stream
+  fi
+  if [[ -z $chosen_line && -n $embed_line ]]; then
+    chosen_line=$embed_line
+    chosen_src=$embed_src
+    chosen_kind=embed
+    local extracted
+    extracted=$(extract_with_ytdlp "$embed_src" || true)
+    if [[ -n $extracted ]]; then
+      chosen_src=$extracted
+      chosen_kind=stream
+      info "Extracted a direct stream with yt-dlp."
+    else
+      info "This server only exposes an embedded page; trying it with the player."
+    fi
+  fi
+  [[ -n $chosen_line ]] || { info "Could not resolve a stream for episode $CURRENT_EP_NUM."; return 1; }
+
+  IFS=$'\t' read -r s_mode s_id s_name s_link <<<"$chosen_line"
+  CURRENT_SERVER_ID=$s_id
+  CURRENT_SERVER_NAME=$s_name
+  CURRENT_SERVER_LINK=$s_link
+  src=$chosen_src
+  subs=$chosen_subs
+
+  local lavf_format
+  lavf_format=$(detect_lavf_format "$src")
+
+  CURRENT_MASTER_URL=$src
+  CURRENT_SUB_URL=$subs
+  QUALITY_LABELS=()
+  QUALITY_URLS=()
+  QUALITIES_LOADED=false
+
+  LOCAL_PLAY_URL=$src
+  if [[ $chosen_kind == stream && $QUALITY != auto ]]; then
+    if ensure_qualities && [[ ${#QUALITY_LABELS[@]} -gt 0 ]]; then
+      local i found=false
+      for i in "${!QUALITY_LABELS[@]}"; do
+        if [[ ${QUALITY_LABELS[$i]} == "$QUALITY" ]]; then
+          LOCAL_PLAY_URL=${QUALITY_URLS[$i]}
+          found=true
+          break
+        fi
+      done
+      [[ $found == true ]] || info "Quality $QUALITY is not available; using auto."
+    else
+      info "Could not load the quality list; using auto."
+    fi
+  fi
+  subs=$CURRENT_SUB_URL
+
+  CURRENT_SOURCE_URL=$LOCAL_PLAY_URL
+
+  if [[ $chosen_kind == stream && -z $subs ]]; then
+    info "No softsub track available; using the hardsubbed stream."
+  fi
+
+  append_history
+  write_continue
+
+  local title="$CURRENT_ANIME_TITLE - Episode $CURRENT_EP_NUM"
+  info "Playing: $title"
+  play_video "$CURRENT_SOURCE_URL" "$title" "$CURRENT_SUB_URL" || info "Player exited with an error."
+  return 0
+}
+
+choose_quality_menu() {
+  if ! ensure_qualities || [[ ${#QUALITY_LABELS[@]} -eq 0 ]]; then
+    info "No quality variants are available for the current stream."
+    return 1
+  fi
+  local choice
+  choice=$(printf 'auto\n%s\n' "${QUALITY_LABELS[@]}" |
+    awk '!seen[$0]++' |
+    fzf --prompt='Quality> ' --height=40% --reverse --header='Select video quality') || return 1
+  QUALITY=$choice
+  info "Quality set to: $QUALITY"
+}
+
+choose_server_menu() {
+  local servers filtered
+  servers=$(fetch_servers "$CURRENT_EP_IDS" 2>/dev/null || true)
+  [[ -n $servers ]] || { info "Could not fetch servers."; return 1; }
+
+  # Keep the current audio mode unless the chosen mode has no servers.
+  filtered=$(printf '%s\n' "$servers" | awk -F'\t' -v m="$MODE" '$1 == m')
+  [[ -n $filtered ]] || filtered=$servers
+
+  local line
+  line=$(select_server_menu "$filtered") || return 1
+  local s_mode s_id s_name s_link
+  IFS=$'\t' read -r s_mode s_id s_name s_link <<<"$line"
+  CURRENT_SERVER_ID=$s_id
+  CURRENT_SERVER_NAME=$s_name
+  CURRENT_SERVER_LINK=$s_link
+  MODE=$s_mode
+  SERVER_FORCED=true
+  info "Server set to: $s_name ($MODE)"
+}
+
+# ---------------------------------------------------------------------------
+# menus
+
+set_episode_from_record() {
+  local rec=$1
+  CURRENT_EP_NUM=$(printf '%s' "$rec" | cut -f1)
+  CURRENT_EP_IDS=$(printf '%s' "$rec" | cut -f2)
+  CURRENT_EP_SLUG=$(printf '%s' "$rec" | cut -f3)
+}
+
+select_episode_from_list() {
+  local episodes=$1 preselect=${2:-}
+  local rec
+  rec=$(select_episode_menu "$episodes" "$preselect") || return 1
+  set_episode_from_record "$rec"
+}
+
+adjacent_episode() {
+  local episodes=$1 current=$2 dir=$3
+  printf '%s\n' "$episodes" | awk -F'\t' -v n="$current" -v dir="$dir" '
+    { nums[NR] = $1; lines[NR] = $0 }
+    $1 == n { idx = NR }
+    END {
+      if (idx == "") exit 1
+      t = (dir == "next") ? idx + 1 : idx - 1
+      if (t >= 1 && t <= NR) print lines[t]
+    }'
+}
+
+action_menu() {
+  local episodes=$1
+  while true; do
+    local header action
+    header="$CURRENT_ANIME_TITLE | episode $CURRENT_EP_NUM | ${MODE^^} | ${CURRENT_SERVER_NAME:-auto} | quality:$QUALITY"
+
+    action=$(printf '%s\n' next prev select change_quality change_server quit |
+      fzf --prompt='Action> ' --height=40% --reverse --header="$header") || return 0
+
+    case "$action" in
+      next)
+        local next_ep
+        next_ep=$(adjacent_episode "$episodes" "$CURRENT_EP_NUM" next || true)
+        if [[ -z $next_ep ]]; then
+          info "No next episode."
+          continue
+        fi
+        set_episode_from_record "$next_ep"
+        play_current_episode || true
+        ;;
+      prev)
+        local prev_ep
+        prev_ep=$(adjacent_episode "$episodes" "$CURRENT_EP_NUM" prev || true)
+        if [[ -z $prev_ep ]]; then
+          info "No previous episode."
+          continue
+        fi
+        set_episode_from_record "$prev_ep"
+        play_current_episode || true
+        ;;
+      select)
+        select_episode_from_list "$episodes" "$CURRENT_EP_NUM" || continue
+        play_current_episode || true
+        ;;
+      change_quality)
+        choose_quality_menu || continue
+        play_current_episode || true
+        ;;
+      change_server)
+        choose_server_menu || continue
+        play_current_episode || true
+        ;;
+      quit)
+        return 0
+        ;;
+    esac
+  done
+}
+
+run_episode_flow() {
+  local anime_id=$1 title=$2 preselect=${3:-}
+  local episodes
+  episodes=$(fetch_episodes "$anime_id" 2>/dev/null || true)
+  if [[ -z $episodes ]]; then
+    info "Could not fetch episodes for: $title"
+    return 1
+  fi
+
+  CURRENT_ANIME_ID=$anime_id
+  CURRENT_ANIME_TITLE=$title
+  SERVER_FORCED=false
+
+  select_episode_from_list "$episodes" "$preselect" || return 0
+  play_current_episode || true
+  action_menu "$episodes"
+}
+
+# ---------------------------------------------------------------------------
+# modes
+
+mode_search() {
+  local query=$1 results anime_rec
+  results=$(search_anime "$query" 2>/dev/null || true)
+  if [[ -z $results ]]; then
+    die "No results found for: $query"
+  fi
+  anime_rec=$(select_anime_menu "$results") || return 0
+  [[ -n $anime_rec ]] || return 0
+
+  CURRENT_ANIME_ID=$(printf '%s' "$anime_rec" | cut -f1)
+  CURRENT_ANIME_URL="$BASE_URL$(printf '%s' "$anime_rec" | cut -f2)"
+  local title
+  title=$(printf '%s' "$anime_rec" | cut -f4)
+  run_episode_flow "$CURRENT_ANIME_ID" "$title" ""
+}
+
+mode_continue() {
+  [[ -s $HISTORY_FILE ]] || { info "No watch history yet."; return 1; }
+  local rec
+  rec=$(pick_history_continue) || return 0
+  [[ -n $rec ]] || return 0
+  load_history_record "$rec"
+  run_episode_flow "$CURRENT_ANIME_ID" "$CURRENT_ANIME_TITLE" "$CURRENT_EP_NUM"
+}
+
+mode_history() {
+  [[ -s $HISTORY_FILE ]] || { info "No watch history yet."; return 1; }
+  local rec
+  rec=$(pick_history_shows) || return 0
+  [[ -n $rec ]] || return 0
+  load_history_record "$rec"
+  run_episode_flow "$CURRENT_ANIME_ID" "$CURRENT_ANIME_TITLE" "$CURRENT_EP_NUM"
+}
+
+# ---------------------------------------------------------------------------
+
+parse_args() {
+  local want_continue=false
+  local want_history=false
+  local query_parts=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -c | --continue)
+        want_continue=true
+        ;;
+      -h | --history)
+        want_history=true
+        ;;
+      --dub)
+        MODE="dub"
+        ;;
+      --sub)
+        MODE="sub"
+        ;;
+      --help)
+        usage
+        exit 0
+        ;;
+      --)
+        shift
+        query_parts+=("$@")
+        break
+        ;;
+      -*)
+        printf 'Error: unknown option: %s\n\n' "$1" >&2
+        usage >&2
+        exit 1
+        ;;
+      *)
+        query_parts+=("$1")
+        ;;
+    esac
+    shift
+  done
+
+  if [[ $want_continue == true && $want_history == true ]]; then
+    die "-c and -h cannot be combined."
+  fi
+
+  WANT_CONTINUE=$want_continue
+  WANT_HISTORY=$want_history
+  QUERY="${query_parts[*]:-}"
+}
+
+main() {
+  parse_args "$@"
+  detect_player
+  require_deps
+  init_state
+
+  if [[ $WANT_CONTINUE == true ]]; then
+    mode_continue
+    exit $?
+  fi
+  if [[ $WANT_HISTORY == true ]]; then
+    mode_history
+    exit $?
+  fi
+
+  local query=$QUERY
+  if [[ -z $query ]]; then
+    if [[ -t 0 ]]; then
+      read -rp 'Search anime: ' query
+    fi
+  fi
+  [[ -n $query ]] || { usage; exit 1; }
+
+  mode_search "$query"
+}
+
+main "$@"

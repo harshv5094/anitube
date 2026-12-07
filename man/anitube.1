@@ -1,0 +1,181 @@
+.TH ANITUBE 1 "2026-12-07" "anitube 1.0" "User Commands"
+.SH NAME
+anitube \- search and watch anime from aniwaves.tv in the terminal
+.SH SYNOPSIS
+.B anitube
+[\fIOPTIONS\fR] [\fIANIME-NAME\fR]
+.br
+.B anitube
+\fB\-c\fR
+.br
+.B anitube
+\fB\-h\fR
+.SH DESCRIPTION
+.B anitube
+is a small command line wrapper around
+.BR aniwaves.tv .
+It searches for anime, lists episodes in
+.BR fzf (1),
+resolves a streaming source and plays the selected episode with
+.BR mpv (1).
+.PP
+Run
+.B anitube
+with an anime name to search directly, or without an argument to be
+prompted for a search term.
+Episodes are subbed by default; use
+.B \-\-dub
+to request dubbed audio when the site provides it.
+.PP
+After an episode starts, a playback menu is shown with the actions
+.BR next ,
+.BR prev ,
+.BR select ,
+.BR change_quality ,
+.B change_server
+and
+.BR quit .
+.SH OPTIONS
+.TP
+.BR \-c ", " \-\-continue
+Show every recorded play event, newest first, in the format
+.RI "title \- episode " number "."
+Selecting an entry opens the episode menu for that anime, with the
+watched episode preselected.
+.TP
+.BR \-h ", " \-\-history
+Show the anime you have watched, one entry per series, and open the
+episode menu for the selected series.
+.TP
+.B \-\-dub
+Use dubbed audio when available. If no dub server exists for the
+selected episode, anitube falls back to a sub server and says so.
+.TP
+.B \-\-sub
+Use subbed audio. This is the default.
+.TP
+.B \-\-help
+Show usage information and exit.
+.SH MENUS
+.TP
+.B Anime search
+Search results are listed in an
+.BR fzf (1)
+window. The title, type and year are shown for each result.
+.TP
+.B Episode list
+The episode picker header shows the total number of episodes. Episodes
+are displayed with their number and title.
+.TP
+.B Playback menu
+.TP
+.B next
+Play the next episode.
+.TP
+.B prev
+Play the previous episode.
+.TP
+.B select
+Choose another episode.
+.TP
+.B change_quality
+Choose a video quality when the current source exposes HLS variants;
+otherwise only
+.B auto
+is available.
+.TP
+.B change_server
+Choose another streaming server and replay the current episode.
+.TP
+.B quit
+Leave the playback menu.
+.SH SUBTITLES
+Softsub tracks are preferred. When the resolved source provides a
+subtitle track, it is passed to
+.BR mpv (1)
+with
+.BR \-\-sub\-file .
+If the source has no separate subtitle track, the hardsubbed stream is
+used instead.
+.SH FILES
+.TP
+.I ${XDG_STATE_HOME:-$HOME/.local/state}/anitube/history.tsv
+Append\-only log with one line per play event. Fields are tab
+separated: timestamp, anime id, title, watch URL, episode number,
+episode ids, episode slug, server id, server name, audio mode and
+quality.
+.TP
+.I ${XDG_STATE_HOME:-$HOME/.local/state}/anitube/continue.tsv
+The most recent play event. It is rewritten atomically after each play.
+.SH ENVIRONMENT
+.TP
+.B XDG_STATE_HOME
+Overrides the base state directory.
+.TP
+.B ANITUBE_PLAYER
+Overrides the player command, for example
+.BR mpv " or " mpv.exe .
+.TP
+.B WSL_DISTRO_NAME
+When this variable is set (or Microsoft is detected in
+.IR /proc/version ),
+.B anitube
+uses
+.B mpv.exe
+if it is installed, so playback happens natively on Windows instead of
+through WSLg.
+.SH DEPENDENCIES
+.BR fzf (1),
+.BR curl (1),
+.BR jq (1),
+.BR python3 (1)
+and
+.BR mpv (1)
+(or
+.B mpv.exe
+on WSL).
+.SH EXAMPLES
+.TP
+.B anitube naruto
+Search for Naruto, pick a result and an episode, then play it.
+.TP
+.B anitube "one piece"
+Search with a multi\-word title.
+.TP
+.B anitube
+Prompt for a search term.
+.TP
+.B anitube \-\-dub naruto
+Use a dubbed server when one is available.
+.TP
+.B anitube \-c
+Pick from every watched episode and resume.
+.TP
+.B anitube \-h
+Pick from the anime you have watched.
+.SH EXIT STATUS
+.TP
+.B 0
+Success, or the user cancelled a menu.
+.TP
+.B 1
+Invalid arguments, missing dependencies or an unrecoverable error.
+.SH NOTES
+The site change frequency is outside anitube's control. If a source
+cannot be resolved, try
+.B change_server
+or update the script.
+.PP
+On WSL,
+.B mpv.exe
+plays the stream natively. The wrapper itself still uses Linux
+.BR curl (1)
+and
+.BR jq (1)
+for searching and resolving.
+.SH SEE ALSO
+.BR fzf (1),
+.BR mpv (1),
+.BR curl (1),
+.BR jq (1),
+.BR python3 (1)
