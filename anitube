@@ -716,14 +716,19 @@ play_video() {
     cmd+=(--http-header-fields="$hdr_csv")
   fi
 
-  [[ -n $lavf ]] && cmd+=("--demuxer-lavf-format=$lavf")
-
   if [[ -n $sub ]]; then
     # A native Windows player needs a Windows path for a local subtitle file.
     if [[ $PLAYER_IS_EXE == true && $sub != http://* && $sub != https://* ]] && have_cmd wslpath; then
       sub=$(wslpath -w "$sub")
     fi
     cmd+=("--sub-file=$sub")
+  fi
+
+  # Scope the forced demuxer to the video file only. A global
+  # --demuxer-lavf-format would also apply to the external subtitle file,
+  # and mpv would then fail to load the .vtt.
+  if [[ -n $lavf ]]; then
+    cmd+=("--{" "--demuxer-lavf-format=$lavf" "--}")
   fi
   cmd+=("$src")
   "${cmd[@]}"
