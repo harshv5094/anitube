@@ -1,6 +1,6 @@
 # anitube
 
-`anitube` is a small terminal client for [aniwaves.tv](https://aniwaves.tv).
+`anitube` is a small terminal client for [miruro.cx](https://miruro.cx).
 It searches for anime, lists episodes in `fzf`, resolves a stream and plays it
 with `mpv`, with a menu for moving between episodes.
 
@@ -14,22 +14,27 @@ anitube naruto
 - Subbed playback by default; `--dub` requests dubbed audio when available.
 - Softsub tracks are preferred; the hardsubbed stream is used when the source
   has no separate subtitle track.
-- Playback menu: `next`, `prev`, `select`, `change_quality`, `change_server`
-  and `quit`.
+- One quality menu lists each quality together with its provider/server, so a
+  single pick sets both. Unreachable streams are skipped automatically.
+- Playback menu: `next`, `prev`, `select`, `change_quality` and `quit`.
 - Watch history and continue support under the XDG state directory.
 - WSL-aware: uses `mpv.exe` automatically when running under WSL, so playback
   happens natively on Windows instead of through WSLg.
-- Optional `yt-dlp` fallback for embed hosts that expose a direct stream.
+- Cloudflare-aware: uses `curl-impersonate` automatically when it is installed.
+- Optional `yt-dlp` fallback for embed-only hosts.
 
 ## Dependencies
 
 - [`fzf`](https://github.com/junegunn/fzf)
-- [`curl`](https://curl.se/)
+- [`curl`](https://curl.se/) or
+  [`curl-impersonate`](https://github.com/lwthiker/curl-impersonate)
+  (preferred when installed)
 - [`jq`](https://jqlang.github.io/jq/)
 - `python3`
 - [`mpv`](https://mpv.io/) (or `mpv.exe` on WSL)
 
-`yt-dlp` is optional and is only used as a last-resort extractor.
+`yt-dlp` is optional and is only used as a last-resort extractor. On WSL,
+`yt-dlp.exe` is preferred when playback uses `mpv.exe`.
 
 ## Install
 
@@ -76,8 +81,7 @@ Select an anime, then an episode. After playback ends, the action menu appears:
 | `next`           | Play the next episode                               |
 | `prev`           | Play the previous episode                           |
 | `select`         | Choose any episode from the list                    |
-| `change_quality` | Pick an HLS quality variant (or `auto`)             |
-| `change_server`  | Choose another server and replay the same episode   |
+| `change_quality` | Pick a quality and the server that provides it      |
 | `quit`           | Leave the playback menu                             |
 
 ## History
@@ -88,22 +92,33 @@ State is stored in `${XDG_STATE_HOME:-$HOME/.local/state}/anitube`:
 - `continue.tsv` — the most recent play event.
 
 `-c` lists every recorded play event as `title - episode N`; `-h` lists one
-entry per series.
+entry per series. History rows written by older aniwaves.tv versions are
+ignored, so upgrading does not break `-c` or `-h`.
 
 ## Environment
 
 - `XDG_STATE_HOME` — base state directory.
 - `ANITUBE_PLAYER` — override the player command (for example `mpv` or
   `mpv.exe`).
+- `ANITUBE_CURL` — override the HTTP client, for example
+  `ANITUBE_CURL=curl` or `ANITUBE_CURL=curl_chrome136`.
 - `WSL_DISTRO_NAME` — when set, or when Microsoft is detected in
-  `/proc/version`, `anitube` prefers `mpv.exe` if it is installed.
+  `/proc/version`, `anitube` prefers `mpv.exe` and `yt-dlp.exe` if they are
+  installed.
 
 ## Notes
 
-Streaming servers change and can be region-locked. If a source cannot be
-resolved, try `change_server`, or update the endpoint parsing in `anitube`.
-`change_quality` loads the HLS playlist on demand; if the CDN is unreachable,
-the menu reports that no variants are available and playback keeps `auto`.
+Miruro is behind Cloudflare. `anitube` sends browser-like `Sec-Fetch-*` headers
+and uses `curl-impersonate` automatically when it is available. If requests are
+still blocked, set `ANITUBE_CURL` to another client or impersonation wrapper.
+
+Streams are HLS and often have no `.m3u8` extension, so the script forces the
+`hls` demuxer for `mpv`. Provider headers are passed through to the player.
+
+Streaming servers change and can be region-locked. Unreachable candidates are
+skipped during playback. `change_quality` lists each quality together with its
+provider/server, so you can pin both in one pick; `auto` returns to automatic
+selection.
 
 ## Manual page
 

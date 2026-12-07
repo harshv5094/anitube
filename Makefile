@@ -49,7 +49,7 @@ clean:
 check:
 	@missing=0; \
 	bash -n anitube && printf '  ok       script syntax\n' || missing=1; \
-	for cmd in fzf curl jq python3; do \
+	for cmd in fzf jq python3; do \
 		if command -v "$$cmd" >/dev/null 2>&1; then \
 			printf '  ok       %s\n' "$$cmd"; \
 		else \
@@ -57,6 +57,14 @@ check:
 			missing=1; \
 		fi; \
 	done; \
+	if command -v curl-impersonate >/dev/null 2>&1; then \
+		printf '  ok       curl-impersonate (preferred)\n'; \
+	elif command -v curl >/dev/null 2>&1; then \
+		printf '  ok       curl\n'; \
+	else \
+		printf '  MISSING  curl (or curl-impersonate)\n'; \
+		missing=1; \
+	fi; \
 	if command -v mpv >/dev/null 2>&1; then \
 		printf '  ok       mpv\n'; \
 	elif command -v mpv.exe >/dev/null 2>&1; then \
