@@ -1,6 +1,6 @@
 .TH ANITUBE 1 "2026-12-07" "anitube 1.0" "User Commands"
 .SH NAME
-anitube \- search and watch anime from aniwaves.tv in the terminal
+anitube \- search and watch anime from miruro.cx in the terminal
 .SH SYNOPSIS
 .B anitube
 [\fIOPTIONS\fR] [\fIANIME-NAME\fR]
@@ -13,7 +13,7 @@ anitube \- search and watch anime from aniwaves.tv in the terminal
 .SH DESCRIPTION
 .B anitube
 is a small command line wrapper around
-.BR aniwaves.tv .
+.BR miruro.cx .
 It searches for anime, lists episodes in
 .BR fzf (1),
 resolves a streaming source and plays the selected episode with
@@ -26,13 +26,13 @@ prompted for a search term.
 Episodes are subbed by default; use
 .B \-\-dub
 to request dubbed audio when the site provides it.
+If no dubbed source is reachable, anitube falls back to a subbed source.
 .PP
 After an episode starts, a playback menu is shown with the actions
 .BR next ,
 .BR prev ,
 .BR select ,
-.BR change_quality ,
-.B change_server
+.BR change_quality
 and
 .BR quit .
 .SH OPTIONS
@@ -61,7 +61,7 @@ Show usage information and exit.
 .B Anime search
 Search results are listed in an
 .BR fzf (1)
-window. The title, type and year are shown for each result.
+window. The title, type, year and episode count are shown for each result.
 .TP
 .B Episode list
 The episode picker header shows the total number of episodes. Episodes
@@ -79,22 +79,25 @@ Play the previous episode.
 Choose another episode.
 .TP
 .B change_quality
-Choose a video quality when the current source exposes HLS variants;
-otherwise only
+Choose a video quality together with the provider/server that offers
+it. Selecting
 .B auto
-is available.
-.TP
-.B change_server
-Choose another streaming server and replay the current episode.
+returns to automatic quality and server selection. Unreachable
+sources are skipped automatically during playback.
 .TP
 .B quit
 Leave the playback menu.
 .SH SUBTITLES
 Softsub tracks are preferred. When the resolved source provides a
-subtitle track, it is passed to
+subtitle track, it is downloaded and passed to
 .BR mpv (1)
 with
 .BR \-\-sub\-file .
+Miruro sometimes serves VTT data from URLs ending in
+.IR .jpeg ,
+so anitube downloads the file and gives it a
+.I .vtt
+extension before playback.
 If the source has no separate subtitle track, the hardsubbed stream is
 used instead.
 .SH FILES
@@ -102,8 +105,9 @@ used instead.
 .I ${XDG_STATE_HOME:-$HOME/.local/state}/anitube/history.tsv
 Append\-only log with one line per play event. Fields are tab
 separated: timestamp, anime id, title, watch URL, episode number,
-episode ids, episode slug, server id, server name, audio mode and
-quality.
+episode ids, episode slug, server id (provider/track), server name,
+audio mode, quality and total episodes. Rows written by older
+aniwaves.tv versions are ignored.
 .TP
 .I ${XDG_STATE_HOME:-$HOME/.local/state}/anitube/continue.tsv
 The most recent play event. It is rewritten atomically after each play.
@@ -116,6 +120,10 @@ Overrides the base state directory.
 Overrides the player command, for example
 .BR mpv " or " mpv.exe .
 .TP
+.B ANITUBE_CURL
+Overrides the HTTP client, for example
+.BR curl " or " curl_chrome136 .
+.TP
 .B WSL_DISTRO_NAME
 When this variable is set (or Microsoft is detected in
 .IR /proc/version ),
@@ -123,10 +131,13 @@ When this variable is set (or Microsoft is detected in
 uses
 .B mpv.exe
 if it is installed, so playback happens natively on Windows instead of
-through WSLg.
+through WSLg. In that case
+.B yt-dlp.exe
+is preferred over a Linux
+.B yt\-dlp
+when extracting embed-only sources.
 .SH DEPENDENCIES
 .BR fzf (1),
-.BR curl (1),
 .BR jq (1),
 .BR python3 (1)
 and
@@ -134,6 +145,13 @@ and
 (or
 .B mpv.exe
 on WSL).
+.PP
+.B anitube
+uses
+.BR curl-impersonate (1)
+when it is installed, and falls back to
+.BR curl (1)
+otherwise.
 .SH EXAMPLES
 .TP
 .B anitube naruto
@@ -161,10 +179,29 @@ Success, or the user cancelled a menu.
 .B 1
 Invalid arguments, missing dependencies or an unrecoverable error.
 .SH NOTES
-The site change frequency is outside anitube's control. If a source
-cannot be resolved, try
-.B change_server
-or update the script.
+Miruro is protected by Cloudflare.
+.B anitube
+sends browser-like request headers and prefers
+.B curl-impersonate
+when it is installed.
+If requests are blocked, set
+.B ANITUBE_CURL
+to another client or impersonation wrapper.
+.PP
+Streams are HLS and often have no
+.I .m3u8
+extension, so anitube forces the HLS demuxer for
+.BR mpv (1).
+Provider
+.I Origin
+and
+.I Referer
+headers are passed through to the player.
+.PP
+The site changes frequently and is outside anitube's control. Unreachable
+sources are skipped automatically; use
+.B change_quality
+to pin another quality or provider, or update the script.
 .PP
 On WSL,
 .B mpv.exe
