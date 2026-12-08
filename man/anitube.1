@@ -6,9 +6,6 @@ anitube \- search and watch anime from miruro.cx in the terminal
 [\fIOPTIONS\fR] [\fIANIME-NAME\fR]
 .br
 .B anitube
-\fB\-c\fR
-.br
-.B anitube
 \fB\-h\fR
 .SH DESCRIPTION
 .B anitube
@@ -36,12 +33,6 @@ After an episode starts, a playback menu is shown with the actions
 and
 .BR quit .
 .SH OPTIONS
-.TP
-.BR \-c ", " \-\-continue
-Show every recorded play event, newest first, in the format
-.RI "title \- episode " number "."
-Selecting an entry opens the episode menu for that anime, with the
-watched episode preselected.
 .TP
 .BR \-h ", " \-\-history
 Show the anime you have watched, one entry per series, and open the
@@ -108,9 +99,6 @@ separated: timestamp, anime id, title, watch URL, episode number,
 episode ids, episode slug, server id (provider/track), server name,
 audio mode, quality and total episodes. Rows written by older
 aniwaves.tv versions are ignored.
-.TP
-.I ${XDG_STATE_HOME:-$HOME/.local/state}/anitube/continue.tsv
-The most recent play event. It is rewritten atomically after each play.
 .SH ENVIRONMENT
 .TP
 .B XDG_STATE_HOME
@@ -165,9 +153,6 @@ Prompt for a search term.
 .TP
 .B anitube \-\-dub naruto
 Use a dubbed server when one is available.
-.TP
-.B anitube \-c
-Pick from every watched episode and resume.
 .TP
 .B anitube \-h
 Pick from the anime you have watched.

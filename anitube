@@ -15,7 +15,6 @@ CURL=(curl)
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/anitube"
 HISTORY_FILE="$STATE_DIR/history.tsv"
-CONTINUE_FILE="$STATE_DIR/continue.tsv"
 
 MODE="sub"          # sub | dub
 SERVER_FORCED=false # set only by the merged quality/server menu
@@ -52,11 +51,9 @@ usage() {
   cat <<EOF
 Usage:
   anitube [options] [anime-name]
-  anitube -c
   anitube -h
 
 Options:
-  -c, --continue   Show every watched episode and resume from the episode menu
   -h, --history    Show the anime you have watched and resume from the episode menu
   --dub            Use dubbed audio when available (default: sub)
   --sub            Force subbed audio (default)
@@ -67,7 +64,6 @@ Examples:
   anitube "one piece"
   anitube                    # prompt for a search term
   anitube --dub naruto
-  anitube -c
   anitube -h
 
 Menus:
@@ -639,26 +635,6 @@ append_history() {
     "$(tsv_escape "$CURRENT_EP_TOTAL")" >>"$HISTORY_FILE"
 }
 
-write_continue() {
-  local ts tmp
-  ts=$(date '+%Y-%m-%d %H:%M:%S')
-  tmp=$(mktemp "$STATE_DIR/continue.XXXXXX")
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$ts" \
-    "$(tsv_escape "$CURRENT_ANIME_ID")" \
-    "$(tsv_escape "$CURRENT_ANIME_TITLE")" \
-    "$(tsv_escape "$CURRENT_ANIME_URL")" \
-    "$(tsv_escape "$CURRENT_EP_NUM")" \
-    "$(tsv_escape "$CURRENT_EP_IDS")" \
-    "$(tsv_escape "$CURRENT_ANIME_SLUG")" \
-    "$(tsv_escape "$CURRENT_SERVER_ID")" \
-    "$(tsv_escape "$CURRENT_SERVER_NAME")" \
-    "$(tsv_escape "$MODE")" \
-    "$(tsv_escape "$QUALITY")" \
-    "$(tsv_escape "$CURRENT_EP_TOTAL")" >"$tmp"
-  mv -f "$tmp" "$CONTINUE_FILE"
-}
-
 # Miruro anime ids are 32-character base64url strings. Old aniwaves rows used
 # numeric ids; they are intentionally ignored by the history menus.
 has_miruro_history() {
@@ -679,17 +655,6 @@ load_history_record() {
   CURRENT_EP_TOTAL=$(printf '%s' "$rec" | cut -f12)
   # Audio mode is intentionally not restored from history: dub playback only
   # happens when the user passes --dub for this run.
-}
-
-pick_history_continue() {
-  has_miruro_history || return 1
-  local selected
-  selected=$(tac "$HISTORY_FILE" |
-    awk -F'\t' '$2 ~ /^[A-Za-z0-9_-]{32}$/ { printf "%s - episode %s\t%s\n", $3, $5, $0 }' |
-    fzf --delimiter=$'\t' --with-nth=1 \
-      --prompt='History> ' --height=100% --reverse \
-      --header='Select a watched episode') || return 1
-  printf '%s' "$selected" | cut -f2-
 }
 
 pick_history_shows() {
@@ -881,7 +846,6 @@ play_current_episode() {
   fi
 
   append_history
-  write_continue
 
   local lavf_format
   lavf_format=$(detect_lavf_format "$s_format" "$play_url")
@@ -1094,15 +1058,6 @@ mode_search() {
   run_episode_flow "$CURRENT_ANIME_ID" "$title" "" "$total" ""
 }
 
-mode_continue() {
-  has_miruro_history || { info "No Miruro watch history yet."; return 1; }
-  local rec
-  rec=$(pick_history_continue) || return 0
-  [[ -n $rec ]] || return 0
-  load_history_record "$rec"
-  run_episode_flow "$CURRENT_ANIME_ID" "$CURRENT_ANIME_TITLE" "$CURRENT_EP_NUM" "$CURRENT_EP_TOTAL" "$CURRENT_ANIME_SLUG"
-}
-
 mode_history() {
   has_miruro_history || { info "No Miruro watch history yet."; return 1; }
   local rec
@@ -1115,15 +1070,11 @@ mode_history() {
 # ---------------------------------------------------------------------------
 
 parse_args() {
-  local want_continue=false
   local want_history=false
   local query_parts=()
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      -c | --continue)
-        want_continue=true
-        ;;
       -h | --history)
         want_history=true
         ;;
@@ -1154,11 +1105,6 @@ parse_args() {
     shift
   done
 
-  if [[ $want_continue == true && $want_history == true ]]; then
-    die "-c and -h cannot be combined."
-  fi
-
-  WANT_CONTINUE=$want_continue
   WANT_HISTORY=$want_history
   QUERY="${query_parts[*]:-}"
 }
@@ -1170,10 +1116,6 @@ main() {
   require_deps
   init_state
 
-  if [[ $WANT_CONTINUE == true ]]; then
-    mode_continue
-    exit $?
-  fi
   if [[ $WANT_HISTORY == true ]]; then
     mode_history
     exit $?
