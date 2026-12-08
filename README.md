@@ -13,6 +13,7 @@ with `mpv`, with a menu for moving between episodes.
 - One quality menu lists each quality together with its provider/server, so a
   single pick sets both. Unreachable streams are skipped automatically.
 - Playback menu: `next`, `prev`, `select`, `change_quality` and `quit`.
+- User configuration under the XDG config directory.
 - Watch history under the XDG state directory.
 - WSL-aware: uses `mpv.exe` automatically when running under WSL, so playback
   happens natively on Windows instead of through WSLg.
@@ -43,6 +44,9 @@ sudo make install
 
 `make install` puts the script in `/usr/local/bin/anitube` and the manual page
 in `/usr/local/share/man/man1/anitube.1`, so `man anitube` works afterwards.
+It also creates the default user config at `~/.config/anitube/config` if it
+does not already exist. When run through `sudo`, the config is created for the
+invoking user rather than for root.
 
 To install somewhere else:
 
@@ -53,9 +57,10 @@ make install PREFIX="$HOME/.local"
 Other targets:
 
 ```sh
-make check       # verify dependencies and script syntax
-make uninstall   # remove the installed files
-make clean       # remove local build artifacts
+make check          # verify dependencies and script syntax
+make install-config # create the default user config if it is missing
+make uninstall      # remove the installed files (leaves the config)
+make clean          # remove local build artifacts
 ```
 
 ## Usage
@@ -79,6 +84,25 @@ Select an anime, then an episode. After playback ends, the action menu appears:
 | `change_quality` | Pick a quality and the server that provides it |
 | `quit`           | Leave the playback menu                        |
 
+## Configuration
+
+User settings are read from
+`${XDG_CONFIG_HOME:-$HOME/.config}/anitube/config`. The file is a simple
+`KEY=VALUE` list; lines starting with `#` are comments. Environment variables
+take precedence over values in the file.
+
+Supported keys:
+
+| Key                  | Meaning                            |
+| -------------------- | ---------------------------------- |
+| `ANITUBE_PLAYER`     | Player command, for example `mpv`  |
+| `ANITUBE_CURL`       | HTTP client or impersonation wrapper |
+| `ANITUBE_BASE_URL`   | Miruro base URL                    |
+| `ANITUBE_API_URL`    | Miruro API URL                     |
+
+`make install` copies [`config.example`](config.example) there only when no
+config exists, so an edited config is never overwritten.
+
 ## History
 
 State is stored in `${XDG_STATE_HOME:-$HOME/.local/state}/anitube`:
@@ -90,11 +114,15 @@ versions are ignored, so upgrading does not break `-h`.
 
 ## Environment
 
-- `XDG_STATE_HOME` — base state directory.
+- `XDG_CONFIG_HOME` — base config directory; defaults to `~/.config`.
+- `XDG_STATE_HOME` — base state directory; defaults to `~/.local/state`.
 - `ANITUBE_PLAYER` — override the player command (for example `mpv` or
   `mpv.exe`).
 - `ANITUBE_CURL` — override the HTTP client, for example
   `ANITUBE_CURL=curl` or `ANITUBE_CURL=curl_chrome136`.
+- `ANITUBE_BASE_URL` — override the Miruro base URL.
+- `ANITUBE_API_URL` — override the Miruro API URL; defaults to
+  `${ANITUBE_BASE_URL:-https://miruro.cx}/api`.
 - `WSL_DISTRO_NAME` — when set, or when Microsoft is detected in
   `/proc/version`, `anitube` prefers `mpv.exe` and `yt-dlp.exe` if they are
   installed.

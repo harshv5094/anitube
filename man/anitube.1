@@ -1,4 +1,4 @@
-.TH ANITUBE 1 "2026-12-07" "anitube 1.0" "User Commands"
+.TH ANITUBE 1 "2026-12-08" "anitube 1.0" "User Commands"
 .SH NAME
 anitube \- search and watch anime from miruro.cx in the terminal
 .SH SYNOPSIS
@@ -93,6 +93,15 @@ If the source has no separate subtitle track, the hardsubbed stream is
 used instead.
 .SH FILES
 .TP
+.I ${XDG_CONFIG_HOME:-$HOME/.config}/anitube/config
+User configuration file. It contains
+.I KEY=VALUE
+settings, one per line, and supports comments beginning with
+.RB \(oq # \(cq.
+Environment variables override values from this file.
+.B make install
+creates the file only when it does not already exist.
+.TP
 .I ${XDG_STATE_HOME:-$HOME/.local/state}/anitube/history.tsv
 Append\-only log with one line per play event. Fields are tab
 separated: timestamp, anime id, title, watch URL, episode number,
@@ -101,8 +110,13 @@ audio mode, quality and total episodes. Rows written by older
 aniwaves.tv versions are ignored.
 .SH ENVIRONMENT
 .TP
+.B XDG_CONFIG_HOME
+Overrides the base config directory. Defaults to
+.IR $HOME/.config .
+.TP
 .B XDG_STATE_HOME
-Overrides the base state directory.
+Overrides the base state directory. Defaults to
+.IR $HOME/.local/state .
 .TP
 .B ANITUBE_PLAYER
 Overrides the player command, for example
@@ -111,6 +125,13 @@ Overrides the player command, for example
 .B ANITUBE_CURL
 Overrides the HTTP client, for example
 .BR curl " or " curl_chrome136 .
+.TP
+.B ANITUBE_BASE_URL
+Overrides the Miruro base URL.
+.TP
+.B ANITUBE_API_URL
+Overrides the Miruro API URL. Defaults to the base URL followed by
+.IR /api .
 .TP
 .B WSL_DISTRO_NAME
 When this variable is set (or Microsoft is detected in

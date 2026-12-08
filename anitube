@@ -13,6 +13,9 @@ UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrom
 
 CURL=(curl)
 
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/anitube"
+CONFIG_FILE="$CONFIG_DIR/config"
+
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/anitube"
 HISTORY_FILE="$STATE_DIR/history.tsv"
 
@@ -76,16 +79,56 @@ Notes:
     are preferred when the source provides them.
   - Every play event is appended to:
       ${HISTORY_FILE}
+  - Configuration is read from:
+      ${CONFIG_FILE}
+    Environment variables override values in that file.
   - Miruro may block non-browser traffic. anitube uses curl-impersonate when
     it is installed. Override the HTTP client with ANITUBE_CURL.
   - On WSL, mpv.exe is used automatically when installed.
 EOF
 }
 
-die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'Error: %s\n' "$*" >&2; exit 1
+}
 info() { printf '%s\n' "$*" >&2; }
 
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+trim() {
+  local s=$1
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  printf '%s' "$s"
+}
+
+# Read KEY=VALUE settings from the user config. Environment variables take
+# precedence, so a config value is only applied when the variable is unset.
+load_config() {
+  [[ -r $CONFIG_FILE ]] || return 0
+
+  local line key value
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=$(trim "$line")
+    [[ -n $line && $line != \#* ]] || continue
+    [[ $line == *=* ]] || continue
+
+    key=$(trim "${line%%=*}")
+    value=$(trim "${line#*=}")
+    if ((${#value} >= 2)); then
+      if [[ $value == \"*\" ]] || [[ $value == \'*\' ]]; then
+        value=${value:1:${#value}-2}
+      fi
+    fi
+
+    case $key in
+    ANITUBE_PLAYER) [[ -n ${ANITUBE_PLAYER:-} ]] || ANITUBE_PLAYER=$value ;;
+    ANITUBE_CURL) [[ -n ${ANITUBE_CURL:-} ]] || ANITUBE_CURL=$value ;;
+    ANITUBE_BASE_URL) [[ -n ${ANITUBE_BASE_URL:-} ]] || ANITUBE_BASE_URL=$value ;;
+    ANITUBE_API_URL) [[ -n ${ANITUBE_API_URL:-} ]] || ANITUBE_API_URL=$value ;;
+    esac
+  done <"$CONFIG_FILE"
+}
 
 detect_player() {
   if [[ -n ${ANITUBE_PLAYER:-} ]]; then
@@ -189,21 +232,21 @@ data_get() {
 url_resolve() {
   local base=$1 rel=$2
   case "$rel" in
-    http://* | https://*)
-      printf '%s' "$rel"
-      return 0
-      ;;
-    //*)
-      printf '%s:%s' "${base%%:*}" "$rel"
-      return 0
-      ;;
-    /*)
-      local scheme host
-      scheme=$(printf '%s' "$base" | sed -E 's#^(https?)://.*#\1#')
-      host=$(printf '%s' "$base" | sed -E 's#^https?://([^/]+).*#\1#')
-      printf '%s://%s%s' "$scheme" "$host" "$rel"
-      return 0
-      ;;
+  http://* | https://*)
+    printf '%s' "$rel"
+    return 0
+    ;;
+  //*)
+    printf '%s:%s' "${base%%:*}" "$rel"
+    return 0
+    ;;
+  /*)
+    local scheme host
+    scheme=$(printf '%s' "$base" | sed -E 's#^(https?)://.*#\1#')
+    host=$(printf '%s' "$base" | sed -E 's#^https?://([^/]+).*#\1#')
+    printf '%s://%s%s' "$scheme" "$host" "$rel"
+    return 0
+    ;;
   esac
   local dir=${base%%\?*}
   dir=${dir%/*}
@@ -561,18 +604,18 @@ load_qualities() {
   local res="" line
   while IFS= read -r line; do
     case "$line" in
-      '#EXT-X-STREAM-INF'*)
-        res=$(printf '%s' "$line" | sed -nE 's/.*RESOLUTION=[0-9]+x([0-9]+).*/\1/p')
-        ;;
-      '#'* | '')
-        ;;
-      *)
-        if [[ -n $res ]]; then
-          QUALITY_LABELS+=("${res}p")
-          QUALITY_URLS+=("$(url_resolve "$base" "$line")")
-          res=""
-        fi
-        ;;
+    '#EXT-X-STREAM-INF'*)
+      res=$(printf '%s' "$line" | sed -nE 's/.*RESOLUTION=[0-9]+x([0-9]+).*/\1/p')
+      ;;
+    '#'* | '')
+      ;;
+    *)
+      if [[ -n $res ]]; then
+        QUALITY_LABELS+=("${res}p")
+        QUALITY_URLS+=("$(url_resolve "$base" "$line")")
+        res=""
+      fi
+      ;;
     esac
   done <"$master"
 }
@@ -604,13 +647,17 @@ ensure_qualities() {
 detect_lavf_format() {
   local fmt=$1 url=$2
   case "$fmt" in
-    hls | m3u8 | application/x-mpegurl) printf 'hls'; return 0 ;;
-    dash | mpd | application/dash+xml) printf 'dash'; return 0 ;;
-    mp4 | webm | video/mp4 | video/webm) return 0 ;;
+  hls | m3u8 | application/x-mpegurl)
+    printf 'hls'; return 0
+    ;;
+  dash | mpd | application/dash+xml)
+    printf 'dash'; return 0
+    ;;
+  mp4 | webm | video/mp4 | video/webm) return 0 ;;
   esac
   case "$url" in
-    *m3u8* | *m3u*) printf 'hls' ;;
-    *.mpd*) printf 'dash' ;;
+  *m3u8* | *m3u*) printf 'hls' ;;
+  *.mpd*) printf 'dash' ;;
   esac
 }
 
@@ -704,8 +751,8 @@ probe_stream() {
   local url=$1 headers=$2 fmt=${3:-} code
   local -a range=()
   case "$fmt" in
-    hls | m3u8 | application/x-mpegurl | "") ;;
-    *) range=(-r 0-0) ;;
+  hls | m3u8 | application/x-mpegurl | "") ;;
+  *) range=(-r 0-0) ;;
   esac
 
   STREAM_HTTP_HEADERS=$headers
@@ -737,7 +784,9 @@ select_playable_candidate() {
 }
 
 play_current_episode() {
-  [[ -n $CURRENT_ANIME_ID && -n $CURRENT_EP_NUM ]] || { info "No episode selected."; return 1; }
+  [[ -n $CURRENT_ANIME_ID && -n $CURRENT_EP_NUM ]] || {
+    info "No episode selected."; return 1
+  }
 
   local servers candidates
   servers=$(fetch_servers "$CURRENT_ANIME_ID" "$CURRENT_EP_NUM" 2>/dev/null || true)
@@ -864,8 +913,8 @@ quality_labels_for() {
   local -a range=()
   [[ -n $url ]] || return 1
   case "$fmt" in
-    hls | m3u8 | application/x-mpegurl | "") ;;
-    *) range=(-r 0-0) ;;
+  hls | m3u8 | application/x-mpegurl | "") ;;
+  *) range=(-r 0-0) ;;
   esac
 
   file=$(mktemp "$STATE_DIR/quality.XXXXXX")
@@ -891,7 +940,9 @@ quality_labels_for() {
 choose_quality_menu() {
   local servers ordered
   servers=$(fetch_servers "$CURRENT_ANIME_ID" "$CURRENT_EP_NUM" 2>/dev/null || true)
-  [[ -n $servers ]] || { info "Could not fetch sources."; return 1; }
+  [[ -n $servers ]] || {
+    info "Could not fetch sources."; return 1
+  }
 
   ordered=$(order_servers "$servers" "$MODE")
   local -a menu=("auto (best available)"$'\t'"auto"$'\t'""$'\t'""$'\t'"")
@@ -979,37 +1030,37 @@ action_menu() {
       fzf --prompt='Action> ' --height=40% --reverse --header="$header") || return 0
 
     case "$action" in
-      next)
-        local next_ep
-        next_ep=$(adjacent_episode "$episodes" "$CURRENT_EP_NUM" next || true)
-        if [[ -z $next_ep ]]; then
-          info "No next episode."
-          continue
-        fi
-        set_episode_from_record "$next_ep"
-        play_current_episode || true
-        ;;
-      prev)
-        local prev_ep
-        prev_ep=$(adjacent_episode "$episodes" "$CURRENT_EP_NUM" prev || true)
-        if [[ -z $prev_ep ]]; then
-          info "No previous episode."
-          continue
-        fi
-        set_episode_from_record "$prev_ep"
-        play_current_episode || true
-        ;;
-      select)
-        select_episode_from_list "$episodes" "$CURRENT_EP_NUM" || continue
-        play_current_episode || true
-        ;;
-      change_quality)
-        choose_quality_menu || continue
-        play_current_episode || true
-        ;;
-      quit)
-        return 0
-        ;;
+    next)
+      local next_ep
+      next_ep=$(adjacent_episode "$episodes" "$CURRENT_EP_NUM" next || true)
+      if [[ -z $next_ep ]]; then
+        info "No next episode."
+        continue
+      fi
+      set_episode_from_record "$next_ep"
+      play_current_episode || true
+      ;;
+    prev)
+      local prev_ep
+      prev_ep=$(adjacent_episode "$episodes" "$CURRENT_EP_NUM" prev || true)
+      if [[ -z $prev_ep ]]; then
+        info "No previous episode."
+        continue
+      fi
+      set_episode_from_record "$prev_ep"
+      play_current_episode || true
+      ;;
+    select)
+      select_episode_from_list "$episodes" "$CURRENT_EP_NUM" || continue
+      play_current_episode || true
+      ;;
+    change_quality)
+      choose_quality_menu || continue
+      play_current_episode || true
+      ;;
+    quit)
+      return 0
+      ;;
     esac
   done
 }
@@ -1059,7 +1110,9 @@ mode_search() {
 }
 
 mode_history() {
-  has_miruro_history || { info "No Miruro watch history yet."; return 1; }
+  has_miruro_history || {
+    info "No Miruro watch history yet."; return 1
+  }
   local rec
   rec=$(pick_history_shows) || return 0
   [[ -n $rec ]] || return 0
@@ -1075,32 +1128,32 @@ parse_args() {
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      -h | --history)
-        want_history=true
-        ;;
-      --dub)
-        MODE="dub"
-        ;;
-      --sub)
-        MODE="sub"
-        ;;
-      --help)
-        usage
-        exit 0
-        ;;
-      --)
-        shift
-        query_parts+=("$@")
-        break
-        ;;
-      -*)
-        printf 'Error: unknown option: %s\n\n' "$1" >&2
-        usage >&2
-        exit 1
-        ;;
-      *)
-        query_parts+=("$1")
-        ;;
+    -h | --history)
+      want_history=true
+      ;;
+    --dub)
+      MODE="dub"
+      ;;
+    --sub)
+      MODE="sub"
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      query_parts+=("$@")
+      break
+      ;;
+    -*)
+      printf 'Error: unknown option: %s\n\n' "$1" >&2
+      usage >&2
+      exit 1
+      ;;
+    *)
+      query_parts+=("$1")
+      ;;
     esac
     shift
   done
@@ -1111,6 +1164,13 @@ parse_args() {
 
 main() {
   parse_args "$@"
+
+  load_config
+  BASE_URL=${ANITUBE_BASE_URL:-$BASE_URL}
+  BASE_URL=${BASE_URL%/}
+  API_URL=${ANITUBE_API_URL:-$BASE_URL/api}
+  API_URL=${API_URL%/}
+
   detect_player
   detect_curl
   require_deps
@@ -1127,7 +1187,9 @@ main() {
       read -rp 'Search anime: ' query
     fi
   fi
-  [[ -n $query ]] || { usage; exit 1; }
+  [[ -n $query ]] || {
+    usage; exit 1
+  }
 
   mode_search "$query"
 }
