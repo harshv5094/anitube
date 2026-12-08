@@ -1,0 +1,15 @@
+# anitube configuration
+#
+# This file is read when anitube starts. Environment variables take
+# precedence over the values below. Uncomment and edit as needed.
+
+# HTTP client used for Miruro requests. By default anitube prefers
+# curl-impersonate and falls back to curl.
+#ANITUBE_CURL=curl-impersonate
+
+# Player command. On WSL, mpv.exe is chosen automatically when installed.
+#ANITUBE_PLAYER=mpv
+
+# Miruro endpoints. Change these only if the site moves or you use a mirror.
+#ANITUBE_BASE_URL=https://miruro.cx
+#ANITUBE_API_URL=https://miruro.cx/api
