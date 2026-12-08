@@ -13,7 +13,7 @@ with `mpv`, with a menu for moving between episodes.
 - One quality menu lists each quality together with its provider/server, so a
   single pick sets both. Unreachable streams are skipped automatically.
 - Playback menu: `next`, `prev`, `select`, `change_quality` and `quit`.
-- Watch history and continue support under the XDG state directory.
+- Watch history under the XDG state directory.
 - WSL-aware: uses `mpv.exe` automatically when running under WSL, so playback
   happens natively on Windows instead of through WSLg.
 - Cloudflare-aware: uses `curl-impersonate` automatically when it is installed.
@@ -65,7 +65,6 @@ anitube naruto            # search and play
 anitube "one piece"       # multi-word title
 anitube                   # prompt for a search term
 anitube --dub naruto      # request dubbed audio
-anitube -c                # pick from every watched episode
 anitube -h                # pick from the series you have watched
 anitube --help            # usage
 ```
@@ -85,11 +84,9 @@ Select an anime, then an episode. After playback ends, the action menu appears:
 State is stored in `${XDG_STATE_HOME:-$HOME/.local/state}/anitube`:
 
 - `history.tsv` — append-only log with one line per play event.
-- `continue.tsv` — the most recent play event.
 
-`-c` lists every recorded play event as `title - episode N`; `-h` lists one
-entry per series. History rows written by older aniwaves.tv versions are
-ignored, so upgrading does not break `-c` or `-h`.
+`-h` lists one entry per series. History rows written by older aniwaves.tv
+versions are ignored, so upgrading does not break `-h`.
 
 ## Environment
 
