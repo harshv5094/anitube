@@ -58,9 +58,17 @@ Other targets:
 
 ```sh
 make check          # verify dependencies and script syntax
+make install-script # install only the anitube executable
+make install-man    # install only the manual page
 make install-config # create the default user config if it is missing
 make uninstall      # remove the installed files (leaves the config)
 make clean          # remove local build artifacts
+```
+
+To put the user config somewhere else, override `CONFIG_DIR`:
+
+```sh
+make install CONFIG_DIR="$HOME/.config/anitube"
 ```
 
 ## Usage
@@ -70,6 +78,7 @@ anitube naruto            # search and play
 anitube "one piece"       # multi-word title
 anitube                   # prompt for a search term
 anitube --dub naruto      # request dubbed audio
+anitube --sub naruto      # force subbed audio (default)
 anitube -h                # pick from the series you have watched
 anitube --help            # usage
 ```
@@ -100,8 +109,9 @@ Supported keys:
 | `ANITUBE_BASE_URL`   | Miruro base URL                    |
 | `ANITUBE_API_URL`    | Miruro API URL                     |
 
-`make install` copies [`config.example`](config.example) there only when no
-config exists, so an edited config is never overwritten.
+`make install` and `make install-config` copy
+[`config.example`](config.example) there only when no config exists, so an
+edited config is never overwritten.
 
 ## History
 
@@ -134,7 +144,9 @@ and uses `curl-impersonate` automatically when it is available. If requests are
 still blocked, set `ANITUBE_CURL` to another client or impersonation wrapper.
 
 Streams are HLS and often have no `.m3u8` extension, so the script forces the
-`hls` demuxer for `mpv`. Provider headers are passed through to the player.
+`hls` demuxer for `mpv`. The forced demuxer applies to the video stream only,
+so external `.vtt` subtitles still load. Provider headers are passed through to
+the player.
 
 Streaming servers change and can be region-locked. Unreachable candidates are
 skipped during playback. `change_quality` lists each quality together with its
