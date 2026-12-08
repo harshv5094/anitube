@@ -10,6 +10,11 @@
 # Player command. On WSL, mpv.exe is chosen automatically when installed.
 #ANITUBE_PLAYER=mpv
 
+# Cover thumbnails in the fzf preview pane. "auto" (the default) enables them
+# only in kitty with the kitten command available. "on" requests them and warns
+# when unavailable, and "off" disables them. Needs fzf 0.43 or newer.
+#ANITUBE_THUMBNAILS=auto
+
 # Miruro endpoints. Change these only if the site moves or you use a mirror.
 #ANITUBE_BASE_URL=https://miruro.cx
 #ANITUBE_API_URL=https://miruro.cx/api

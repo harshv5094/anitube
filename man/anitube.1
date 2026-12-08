@@ -25,6 +25,14 @@ Episodes are subbed by default; use
 to request dubbed audio when the site provides it.
 If no dubbed source is reachable, anitube falls back to a subbed source.
 .PP
+In kitty, anitube can show cover thumbnails in the anime search and history
+menus using the kitty graphics protocol. Other terminals get plain
+.BR fzf (1)
+menus. See the
+.B ENVIRONMENT
+section for
+.BR ANITUBE_THUMBNAILS .
+.PP
 After an episode starts, a playback menu is shown with the actions
 .BR next ,
 .BR prev ,
@@ -106,8 +114,14 @@ creates the file only when it does not already exist.
 Append\-only log with one line per play event. Fields are tab
 separated: timestamp, anime id, title, watch URL, episode number,
 episode ids, episode slug, server id (provider/track), server name,
-audio mode, quality and total episodes. Rows written by older
+audio mode, quality, total episodes and cover URL. Older rows without a
+cover URL show a text fallback in the preview. Rows written by older
 aniwaves.tv versions are ignored.
+.TP
+.I ${XDG_CACHE_HOME:-$HOME/.cache}/anitube/covers
+Cached cover images used for the
+.BR fzf (1)
+preview pane in kitty.
 .SH ENVIRONMENT
 .TP
 .B XDG_CONFIG_HOME
@@ -117,6 +131,23 @@ Overrides the base config directory. Defaults to
 .B XDG_STATE_HOME
 Overrides the base state directory. Defaults to
 .IR $HOME/.local/state .
+.TP
+.B XDG_CACHE_HOME
+Overrides the base cache directory. Defaults to
+.IR $HOME/.cache .
+.TP
+.B ANITUBE_THUMBNAILS
+Controls cover thumbnails in the anime search and history previews.
+.IR auto
+(the default) enables them when the terminal is kitty,
+.B kitten
+is installed,
+.BR fzf (1)
+is 0.43 or newer, and tmux passthrough (if applicable) is enabled.
+.I on
+requests them and warns when they cannot be enabled.
+.I off
+disables them.
 .TP
 .B ANITUBE_PLAYER
 Overrides the player command, for example
@@ -154,6 +185,12 @@ and
 (or
 .B mpv.exe
 on WSL).
+.PP
+.B kitten
+from kitty is optional and is used only for cover thumbnails. Cover
+previews also require
+.BR fzf (1)
+0.43 or newer.
 .PP
 .B anitube
 uses
@@ -203,6 +240,12 @@ Provider
 and
 .I Referer
 headers are passed through to the player.
+.PP
+Inside tmux, kitty graphics require
+.IR "allow-passthrough on" .
+When passthrough is disabled, anitube silently falls back to plain
+.BR fzf (1)
+menus.
 .PP
 The site changes frequently and is outside anitube's control. Unreachable
 sources are skipped automatically; use

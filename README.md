@@ -19,6 +19,7 @@ with `mpv`, with a menu for moving between episodes.
   happens natively on Windows instead of through WSLg.
 - Cloudflare-aware: uses `curl-impersonate` automatically when it is installed.
 - Optional `yt-dlp` fallback for embed-only hosts.
+- Optional cover thumbnails in the `fzf` preview pane when running in kitty.
 
 ## Dependencies
 
@@ -32,6 +33,10 @@ with `mpv`, with a menu for moving between episodes.
 
 `yt-dlp` is optional and is only used as a last-resort extractor. On WSL,
 `yt-dlp.exe` is preferred when playback uses `mpv.exe`.
+
+Cover thumbnails are optional and require `fzf` 0.43 or newer plus `kitten`
+from [kitty](https://sw.kovidgoyal.net/kitty/). They are enabled automatically
+when anitube detects kitty and fall back to a plain `fzf` menu everywhere else.
 
 ## Install
 
@@ -102,34 +107,54 @@ take precedence over values in the file.
 
 Supported keys:
 
-| Key                  | Meaning                            |
-| -------------------- | ---------------------------------- |
-| `ANITUBE_PLAYER`     | Player command, for example `mpv`  |
+| Key                  | Meaning                              |
+| -------------------- | ------------------------------------ |
+| `ANITUBE_PLAYER`     | Player command, for example `mpv`    |
 | `ANITUBE_CURL`       | HTTP client or impersonation wrapper |
-| `ANITUBE_BASE_URL`   | Miruro base URL                    |
-| `ANITUBE_API_URL`    | Miruro API URL                     |
+| `ANITUBE_THUMBNAILS` | Cover previews: `auto`, `on` or `off` |
+| `ANITUBE_BASE_URL`   | Miruro base URL                      |
+| `ANITUBE_API_URL`    | Miruro API URL                       |
 
 `make install` and `make install-config` copy
 [`config.example`](config.example) there only when no config exists, so an
 edited config is never overwritten.
 
+## Cover thumbnails
+
+When `ANITUBE_THUMBNAILS` is `auto` (the default), anitube adds a cover preview
+to the anime and history menus only when all of the following are true:
+
+- the terminal is kitty (`KITTY_WINDOW_ID` is set or `TERM` is `xterm-kitty`),
+- `kitten` is installed,
+- `fzf` is 0.43 or newer,
+- inside tmux, `allow-passthrough` is enabled.
+
+Everywhere else the menus are plain `fzf`, with no preview pane. Set
+`ANITUBE_THUMBNAILS=off` to disable previews even in kitty, or `on` to warn
+when they cannot be enabled. Covers are downloaded once and cached in
+`${XDG_CACHE_HOME:-$HOME/.cache}/anitube/covers`.
+
 ## History
 
 State is stored in `${XDG_STATE_HOME:-$HOME/.local/state}/anitube`:
 
-- `history.tsv` — append-only log with one line per play event.
+- `history.tsv` — append-only log with one line per play event. The last field
+  is the cover URL used for the `-h` preview.
 
 `-h` lists one entry per series. History rows written by older aniwaves.tv
-versions are ignored, so upgrading does not break `-h`.
+versions are ignored, so upgrading does not break `-h`. Rows without a cover
+URL simply show a text fallback in the preview.
 
 ## Environment
 
 - `XDG_CONFIG_HOME` — base config directory; defaults to `~/.config`.
 - `XDG_STATE_HOME` — base state directory; defaults to `~/.local/state`.
+- `XDG_CACHE_HOME` — base cache directory; defaults to `~/.cache`.
 - `ANITUBE_PLAYER` — override the player command (for example `mpv` or
   `mpv.exe`).
 - `ANITUBE_CURL` — override the HTTP client, for example
   `ANITUBE_CURL=curl` or `ANITUBE_CURL=curl_chrome136`.
+- `ANITUBE_THUMBNAILS` — cover preview mode: `auto` (default), `on` or `off`.
 - `ANITUBE_BASE_URL` — override the Miruro base URL.
 - `ANITUBE_API_URL` — override the Miruro API URL; defaults to
   `${ANITUBE_BASE_URL:-https://miruro.cx}/api`.
