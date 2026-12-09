@@ -107,13 +107,13 @@ take precedence over values in the file.
 
 Supported keys:
 
-| Key                  | Meaning                              |
-| -------------------- | ------------------------------------ |
-| `ANITUBE_PLAYER`     | Player command, for example `mpv`    |
-| `ANITUBE_CURL`       | HTTP client or impersonation wrapper |
+| Key                  | Meaning                               |
+| -------------------- | ------------------------------------- |
+| `ANITUBE_PLAYER`     | Player command, for example `mpv`     |
+| `ANITUBE_CURL`       | HTTP client or impersonation wrapper  |
 | `ANITUBE_THUMBNAILS` | Cover previews: `auto`, `on` or `off` |
-| `ANITUBE_BASE_URL`   | Miruro base URL                      |
-| `ANITUBE_API_URL`    | Miruro API URL                       |
+| `ANITUBE_BASE_URL`   | Miruro base URL                       |
+| `ANITUBE_API_URL`    | Miruro API URL                        |
 
 `make install` and `make install-config` copy
 [`config.example`](config.example) there only when no config exists, so an
