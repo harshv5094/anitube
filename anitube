@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-#
+
 # anitube - a Miruro.cx wrapper to watch anime from the terminal.
-#
 # Dependencies: fzf, curl (or curl-impersonate), jq, python3, mpv
 # (mpv.exe is used automatically on WSL).
+# Author: Harsh Vyapari (@harshv5094) <harshv5094@gmail.com>
+# Version: v1.0
 #
 set -o pipefail
 
