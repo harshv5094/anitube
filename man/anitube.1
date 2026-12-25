@@ -259,6 +259,11 @@ plays the stream natively. The wrapper itself still uses Linux
 and
 .BR jq (1)
 for searching and resolving.
+.PP
+Inside Hyprland, anitube launches the player on workspace 10 using
+.BR hyprctl (1)
+when available, while still waiting for playback to finish before cleaning up
+temporary subtitles or showing the next menu.
 .SH SEE ALSO
 .BR fzf (1),
 .BR mpv (1),

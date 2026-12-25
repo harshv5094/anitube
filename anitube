@@ -885,6 +885,30 @@ pick_history_shows() {
 # ---------------------------------------------------------------------------
 # playback
 
+# Hyprland exposes new-style Lua dispatchers (hyprctl dispatch).
+hyprland_available() {
+  [[ $PLAYER_IS_EXE != true ]] &&
+    [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] &&
+    have_cmd hyprctl &&
+    hyprctl version >/dev/null 2>&1
+}
+
+# Launch the player on workspace 10 and print the path of the status file
+# Hyprland's detached wrapper will write once the player exits.
+dispatch_player_workspace_10() {
+  local status_file=$1
+  shift
+  local cmd_str lua_cmd
+  cmd_str="$(printf '%q ' "$@")"
+  cmd_str=${cmd_str% }
+  # Record the player's exit status for the waiting parent shell.
+  printf -v cmd_str '%s; printf "%%s\\n" "$?" > %q' "$cmd_str" "$status_file"
+  # Escape the shell-quoted command for the Lua string hyprctl evaluates.
+  lua_cmd=${cmd_str//\\/\\\\}
+  lua_cmd=${lua_cmd//\'/\\\'}
+  hyprctl dispatch "hl.dsp.exec_cmd('${lua_cmd}', { workspace = 10 })" >/dev/null
+}
+
 play_video() {
   local src=$1 title=$2 sub=${3:-} lavf=${4:-}
   local -a cmd=("${PLAYER[@]}" --force-window=yes --no-terminal "--title=$title")
@@ -910,6 +934,26 @@ play_video() {
     cmd+=("--{" "--demuxer-lavf-format=$lavf" "--}")
   fi
   cmd+=("$src")
+
+  if hyprland_available; then
+    local status_file rc
+    status_file=$(mktemp "$STATE_DIR/play.XXXXXX") || status_file=""
+    if [[ -n $status_file ]]; then
+      rm -f "$status_file"
+      if dispatch_player_workspace_10 "$status_file" "${cmd[@]}"; then
+        # Hyprland launches the player asynchronously. Wait for it so
+        # temporary subtitles stay alive and the menu opens after playback.
+        while [[ ! -e $status_file ]]; do
+          sleep 0.1
+        done
+        rc=$(<"$status_file")
+        rm -f "$status_file"
+        return "${rc:-1}"
+      fi
+      rm -f "$status_file"
+    fi
+  fi
+
   "${cmd[@]}"
 }
 

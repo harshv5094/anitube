@@ -17,6 +17,8 @@ with `mpv`, with a menu for moving between episodes.
 - Watch history under the XDG state directory.
 - WSL-aware: uses `mpv.exe` automatically when running under WSL, so playback
   happens natively on Windows instead of through WSLg.
+- Hyprland-aware: when running in a Hyprland session, `mpv` is opened on
+  workspace 10 while `anitube` still waits for playback to finish.
 - Cloudflare-aware: uses `curl-impersonate` automatically when it is installed.
 - Optional `yt-dlp` fallback for embed-only hosts.
 - Optional cover thumbnails in the `fzf` preview pane when running in kitty.
@@ -177,6 +179,11 @@ Streaming servers change and can be region-locked. Unreachable candidates are
 skipped during playback. `change_quality` lists each quality together with its
 provider/server, so you can pin both in one pick; `auto` returns to automatic
 selection.
+
+Inside Hyprland, `anitube` launches the player on workspace 10 through the
+`hyprctl` Lua dispatcher when it is available. It still waits for the player to
+exit before continuing, so temporary subtitle files remain valid during
+playback. Other display servers keep the normal foreground launch.
 
 ## Manual page
 
